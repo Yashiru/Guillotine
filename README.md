@@ -67,20 +67,38 @@ enforces:
 Corpus: an 8 MB slice of WikiText-2-raw (train) / 2 MB held-out, single core.
 Reproduce with the commands under [Reproduce](#reproduce).
 
-**Training** - Guillotine's incremental pair-count index keeps memory flat and
-tiny; it leads at small vocabularies and stays competitive as the vocabulary
-grows.
+**Training** - Guillotine stays ahead of single-thread HF at every vocabulary
+size, with a nearly flat throughput curve and an order of magnitude less memory.
 
 ![training throughput](benchmarks/results/train.png)
 
 | vocab | Guillotine | HF `tokenizers` | peak RSS (G / HF) |
 |------:|-----------:|----------------:|:------------------|
-|  8192 | **7.3 MB/s** | 4.5 MB/s | **50 MB** / 661 MB |
-| 16384 | 4.2 MB/s | 4.5 MB/s | **50 MB** / 661 MB |
+|  8192 | **4.7 MB/s** | 4.3 MB/s | **63 MB** / 661 MB |
+| 16384 | **4.6 MB/s** | 4.3 MB/s | **63 MB** / 661 MB |
+| 32768 | **4.5 MB/s** | 4.1 MB/s | **63 MB** / 661 MB |
 
-The memory gap (~13×) comes from the [incremental index](#implementation-notes):
+The memory gap (~10×) comes from the [incremental index](#implementation-notes):
 Guillotine never holds the corpus as a token stream, only unique chunks and their
 pair counts.
+
+**Optimization - linear scan → lazy max-heap.** Picking the most frequent pair
+each merge used to be a full linear scan over every distinct pair, so training
+degraded steeply as the vocabulary grew. Replacing it with a lazy-deletion
+max-heap (pop the best pair, skip entries whose count is stale) flattens that
+curve - and learns **byte-for-byte identical merges** (verified by diffing all
+16,128 merges; the heap's tie-break reproduces the old argmax exactly, so the
+parity gate still holds).
+
+| vocab | linear scan | lazy heap |
+|------:|------------:|----------:|
+|  8192 | 7.3 MB/s | 4.7 MB/s |
+| 16384 | 4.2 MB/s | 4.6 MB/s |
+| 32768 | 2.3 MB/s | **4.5 MB/s** |
+
+The scan is cheaper below ~13 k merges (little bookkeeping), but its per-merge
+cost grows with the vocabulary while the heap's does not - so the heap is ~2×
+faster by 32 k and pulls further ahead toward production vocab sizes (50 k-100 k).
 
 **Encode** - tiktoken wins here, and that's the useful finding.
 
@@ -91,16 +109,17 @@ pair counts.
 | single-thread | 15.2 MB/s | **33.9 MB/s** |
 
 Same ids, ~2.2× slower: tiktoken's `byte_pair_merge` amortizes the
-lowest-rank-pair search, while Guillotine's `encode_chunk` rescans the pair list
-each step. That's the next optimization - a priority queue over ranks - and the
-parity gate means it can be chased without silently changing outputs.
+lowest-rank-pair search, while Guillotine's `encode_chunk` still rescans the pair
+list each step. Now that training uses a heap, **this is the main remaining
+target** - a priority queue over ranks per chunk - and the parity gate means it
+can be chased without silently changing outputs.
 
 ### Reproduce
 
 ```bash
 uv run python benchmarks/fetch_corpus.py \
     --config wikitext-2-raw-v1 --train-mb 8 --heldout-mb 2   # or wikitext-103 for bigger runs
-uv run python benchmarks/bench_train.py --vocab-sizes 8192 16384 --reps 3
+uv run python benchmarks/bench_train.py --vocab-sizes 8192 16384 32768 --reps 3
 uv run python benchmarks/bench_encode.py --vocab 16384
 uv run python benchmarks/plot.py
 ```
@@ -112,8 +131,9 @@ uv run python benchmarks/plot.py
   rejects. tiktoken uses the same crate, so pre-tokenization matches exactly.
 - **Training** keeps a global adjacent-pair count plus an index of which chunks
   contain each pair, so a merge only rescans the affected chunks - not the corpus.
-  The current bottleneck is the argmax over all pair counts per merge (a linear
-  scan); a max-heap would flatten the throughput curve at large vocab sizes.
+  The best pair each merge is popped from a **lazy-deletion max-heap** (updated
+  counts are pushed; stale pops are discarded), which keeps throughput flat as the
+  vocabulary grows instead of degrading like the old per-merge linear scan.
 - **Encoding** repeatedly merges the present pair with the lowest rank; batch
   encoding is parallelized with rayon and releases the GIL.
 - **On-disk format** is a single JSON file (`pattern`, `merges`, `vocab` as hex),
