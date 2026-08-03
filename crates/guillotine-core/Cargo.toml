@@ -12,6 +12,7 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+regex = { workspace = true }
 fancy-regex = { workspace = true }
 rustc-hash = { workspace = true }
 rayon = { workspace = true }

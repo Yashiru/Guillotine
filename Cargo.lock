@@ -230,6 +230,7 @@ dependencies = [
  "fancy-regex",
  "hex",
  "rayon",
+ "regex",
  "rustc-hash",
  "serde",
  "serde_json",

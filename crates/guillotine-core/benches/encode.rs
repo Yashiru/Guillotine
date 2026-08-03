@@ -12,11 +12,23 @@ fn bench_encode(c: &mut Criterion) {
     let corpus = SAMPLE.repeat(400);
     let bpe = BpeTrainer::new(4096).train(&corpus);
     let text = SAMPLE.repeat(100);
+    // Big enough to cross the parallel threshold so `encode_parallel` really forks.
+    let big = SAMPLE.repeat(8000);
 
     let mut group = c.benchmark_group("encode");
     group.throughput(Throughput::Bytes(text.len() as u64));
     group.bench_function("encode", |b| {
         b.iter(|| black_box(bpe.encode(black_box(&text))))
+    });
+    group.finish();
+
+    let mut group = c.benchmark_group("encode_big");
+    group.throughput(Throughput::Bytes(big.len() as u64));
+    group.bench_function("single_thread", |b| {
+        b.iter(|| black_box(bpe.encode(black_box(&big))))
+    });
+    group.bench_function("parallel", |b| {
+        b.iter(|| black_box(bpe.encode_parallel(black_box(&big))))
     });
     group.finish();
 }

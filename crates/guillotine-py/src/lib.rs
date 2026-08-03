@@ -46,9 +46,15 @@ impl Tokenizer {
         Tokenizer { inner }
     }
 
-    /// Encode a string into a list of token ids.
+    /// Encode a string into a list of token ids (single-threaded).
     fn encode(&self, text: &str) -> Vec<u32> {
         self.inner.encode(text)
+    }
+
+    /// Encode one large string in parallel by splitting it at safe boundaries
+    /// (releases the GIL). Produces the same ids as `encode`.
+    fn encode_parallel(&self, py: Python<'_>, text: &str) -> Vec<u32> {
+        py.allow_threads(|| self.inner.encode_parallel(text))
     }
 
     /// Encode many strings in parallel (releases the GIL).

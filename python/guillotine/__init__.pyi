@@ -16,7 +16,11 @@ class Tokenizer:
         ...
 
     def encode(self, text: str) -> list[int]:
-        """Encode a string into token ids."""
+        """Encode a string into token ids (single-threaded)."""
+        ...
+
+    def encode_parallel(self, text: str) -> list[int]:
+        """Encode one large string in parallel. Same ids as `encode`."""
         ...
 
     def encode_batch(self, texts: list[str]) -> list[list[int]]:

@@ -1,11 +1,22 @@
 //! The trained BPE model: encode, batch-encode, decode.
 
+use std::cell::RefCell;
+
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::pre_tokenizer::{Gpt2PreTokenizer, PreTokenizer};
 use crate::vocab::Vocab;
 use crate::Pair;
+
+thread_local! {
+    /// Per-thread encode scratch, retained across `encode` calls so a batch of
+    /// small strings does not re-allocate the linked-list buffers each time.
+    static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::default());
+}
+
+/// Above this input size, [`Bpe::encode_parallel`] splits the text and uses rayon.
+const PARALLEL_THRESHOLD: usize = 256 * 1024;
 
 /// A trained byte-pair-encoding tokenizer: a vocabulary, the merge ranks, and the
 /// pre-tokenizer that decides chunk boundaries.
@@ -57,19 +68,47 @@ impl Bpe {
         &self.vocab
     }
 
-    /// Encode `text` into a list of token ids.
+    /// Encode `text` into a list of token ids (single-threaded).
     pub fn encode(&self, text: &str) -> Vec<u32> {
-        let mut out = Vec::new();
-        let mut scratch = Scratch::default();
-        self.pre.for_each_chunk(text, &mut |chunk| {
-            self.encode_chunk_into(chunk.as_bytes(), &mut out, &mut scratch);
-        });
-        out
+        SCRATCH.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            let mut out = Vec::new();
+            self.pre.for_each_chunk(text, &mut |chunk| {
+                self.encode_chunk_into(chunk.as_bytes(), &mut out, &mut scratch);
+            });
+            out
+        })
     }
 
     /// Encode many strings in parallel (rayon). Equivalent to mapping [`encode`](Self::encode).
     pub fn encode_batch(&self, texts: &[String]) -> Vec<Vec<u32>> {
         texts.par_iter().map(|t| self.encode(t)).collect()
+    }
+
+    /// Encode a single (large) string using rayon by splitting it at safe boundaries.
+    ///
+    /// Produces exactly the same ids as [`encode`](Self::encode): blocks are cut at
+    /// the start of a whitespace run (the previous char is non-whitespace), which is
+    /// always a pre-token boundary, and the GPT-2 whitespace lookahead only ever
+    /// looks forward, into the next block, which is left intact. Below
+    /// `PARALLEL_THRESHOLD` it just calls `encode`.
+    pub fn encode_parallel(&self, text: &str) -> Vec<u32> {
+        if text.len() < PARALLEL_THRESHOLD {
+            return self.encode(text);
+        }
+        let n_blocks = rayon::current_num_threads().max(1);
+        let mut bounds = Vec::with_capacity(n_blocks + 1);
+        bounds.push(0);
+        bounds.extend(safe_split_points(text, n_blocks));
+        bounds.push(text.len());
+
+        let parts: Vec<Vec<u32>> = bounds
+            .windows(2)
+            .collect::<Vec<_>>()
+            .par_iter()
+            .map(|w| self.encode(&text[w[0]..w[1]]))
+            .collect();
+        parts.concat()
     }
 
     /// Decode token ids back into a string. Lossy on ids that land on incomplete
@@ -178,4 +217,30 @@ struct Scratch {
     next: Vec<usize>,
     prev: Vec<usize>,
     rank: Vec<u32>,
+}
+
+/// Up to `n_blocks - 1` interior byte offsets, each at the start of a whitespace
+/// run at or after an evenly-spaced target. Splitting there is safe (see
+/// [`Bpe::encode_parallel`]). Single pass, no per-word allocation.
+fn safe_split_points(text: &str, n_blocks: usize) -> Vec<usize> {
+    if n_blocks <= 1 {
+        return Vec::new();
+    }
+    let len = text.len();
+    let mut points = Vec::with_capacity(n_blocks - 1);
+    let mut next_k = 1usize;
+    let mut prev_ws = true; // leading whitespace is not a useful split point anyway
+    for (i, c) in text.char_indices() {
+        if next_k >= n_blocks {
+            break;
+        }
+        let target = len * next_k / n_blocks;
+        let ws = c.is_whitespace();
+        if i >= target && ws && !prev_ws {
+            points.push(i);
+            next_k += 1;
+        }
+        prev_ws = ws;
+    }
+    points
 }

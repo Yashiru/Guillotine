@@ -12,7 +12,8 @@ rust-version = "1.80"
 
 [workspace.dependencies]
 guillotine-core = { path = "crates/guillotine-core", version = "0.1.0" }
-fancy-regex = "0.14"   # GPT-2 pattern needs the lookahead `(?!\S)`
+regex = "1"            # fast DFA/NFA engine for the default (lookahead-free) pattern
+fancy-regex = "0.14"   # fallback for custom patterns that use lookahead `(?!\S)`
 rustc-hash = "2"       # fast FxHashMap for the hot encode lookups
 rayon = "1"            # parallel batch encoding
 serde = { version = "1", features = ["derive"] }

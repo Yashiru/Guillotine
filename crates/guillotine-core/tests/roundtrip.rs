@@ -67,3 +67,19 @@ fn save_load_reencode_identical() {
 fn invalid_pattern_errors() {
     assert!(Gpt2PreTokenizer::with_pattern("(unbalanced").is_err());
 }
+
+#[test]
+fn encode_parallel_matches_encode() {
+    let bpe = BpeTrainer::new(2048).train(&SAMPLE.repeat(50));
+    // Large enough to cross the parallel threshold, with varied whitespace/unicode.
+    let big = format!("{}héllo 你好 🦀\n\t  spaced   out\n", SAMPLE).repeat(4000);
+    assert!(
+        big.len() > 256 * 1024,
+        "test text must exceed the parallel threshold"
+    );
+    assert_eq!(bpe.encode_parallel(&big), bpe.encode(&big));
+    // Small inputs must also agree (fast path delegates to encode).
+    for &probe in PROBES {
+        assert_eq!(bpe.encode_parallel(probe), bpe.encode(probe));
+    }
+}

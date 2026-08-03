@@ -125,20 +125,19 @@ size.
 
 | vocab | Guillotine | tiktoken | HF `tokenizers` |
 |-------:|-----------:|---------:|----------------:|
-|  16384 | 23.9 MB/s | **32.9 MB/s** | 3.5 MB/s |
-|  50257 | 24.2 MB/s | **36.7 MB/s** | 3.7 MB/s |
-| 100256 | 23.0 MB/s | **35.5 MB/s** | 3.3 MB/s |
+|  16384 | **56.7 MB/s** | 33.3 MB/s | 3.4 MB/s |
+|  50257 | **59.4 MB/s** | 33.9 MB/s | 3.0 MB/s |
+| 100256 | **54.7 MB/s** | 31.5 MB/s | 3.1 MB/s |
 
-A [rewritten `encode_chunk`](#implementation-notes) closed most of the gap: a
-whole-chunk fast path (a pre-token that already equals a vocab entry emits one id
-with no BPE), a linked-list merge with cached pair ranks (the rank map is touched
-O(len) times per chunk, not O(len²)), reused scratch buffers across chunks, and
-an `FxHashMap` for the hot lookups. That took Guillotine from ~14 to ~24 MB/s -
-**~1.7×** - while staying **byte-for-byte identical** to tiktoken (the parity gate
-runs on every measurement). tiktoken is still ~1.5× ahead, now essentially down to
-its more optimized regex pass. **HF is slowest here** because encoding one large
-string on one thread is not its fast path - it is built for parallel
-`encode_batch`; Guillotine beats it ~7× in this single-string regime.
+**Guillotine is now ~1.7× faster than tiktoken on single-thread encode**, and
+still **byte-for-byte identical** (the parity gate runs on every measurement). The
+lever was the [pre-tokenizer](#implementation-notes): swapping `fancy-regex` (which
+the GPT-2 lookahead forces into a slow backtracking engine) for the DFA-backed
+`regex` crate on a lookahead-free pattern, with an exact whitespace fixup. That
+took encode from ~24 to ~57 MB/s. `encode_parallel` (split one string at safe
+boundaries, encode blocks with rayon) reaches ~145 MB/s. **HF is slowest here**
+because encoding one large string on one thread is not its fast path; it is built
+for parallel `encode_batch`.
 
 ### Reproduce
 
@@ -152,9 +151,14 @@ uv run python benchmarks/plot.py
 
 ## Implementation notes
 
-- **Pre-tokenization** uses [`fancy-regex`](https://docs.rs/fancy-regex) because
-  the GPT-2 pattern contains a lookahead (`\s+(?!\S)`) the standard `regex` crate
-  rejects. tiktoken uses the same crate, so pre-tokenization matches exactly.
+- **Pre-tokenization** is the throughput bottleneck, so the default GPT-2 pattern
+  runs on the fast [`regex`](https://docs.rs/regex) crate (DFA/NFA) rather than
+  [`fancy-regex`](https://docs.rs/fancy-regex), whose backtracking engine the
+  lookahead `\s+(?!\S)` forces. The lookahead is dropped (`\s+`) and reproduced
+  **exactly** by a small boundary fixup: a whitespace run before a non-space keeps
+  all but its last char together, and the last char joins the next token if it is a
+  literal space or stands alone otherwise. Custom patterns fall back to
+  `fancy-regex`. (This is the change that overtook tiktoken on single-thread encode.)
 - **Training** keeps a global adjacent-pair count plus an index of which chunks
   contain each pair, so a merge only rescans the affected chunks - not the corpus.
   The best pair each merge is popped from a **lazy-deletion max-heap** (updated
@@ -162,9 +166,11 @@ uv run python benchmarks/plot.py
   vocabulary grows instead of degrading like the old per-merge linear scan.
 - **Encoding** takes a whole-chunk fast path first (a pre-token equal to a vocab
   entry -> one id, no BPE); otherwise it merges over a linked list with cached
-  pair ranks (only the two neighbours of a merge are re-looked-up), reusing scratch
-  buffers across chunks and an `FxHashMap` for lookups. Batch encoding is
-  parallelized with rayon and releases the GIL.
+  pair ranks (only the two neighbours of a merge are re-looked-up), reusing
+  thread-local scratch buffers across calls and an `FxHashMap` for lookups.
+  `encode_batch` runs strings in parallel; `encode_parallel` splits one large
+  string at safe whitespace boundaries and encodes the blocks in parallel (same
+  ids as `encode`). Both release the GIL.
 - **On-disk format** is a single JSON file (`pattern`, `merges`, `vocab` as hex),
   loadable back into an identical tokenizer.
 
