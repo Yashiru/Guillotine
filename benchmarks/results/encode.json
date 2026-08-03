@@ -1,0 +1,27 @@
+{
+  "axis": "encode",
+  "corpus": "heldout.txt",
+  "corpus_mb": 2.000137,
+  "vocab_size": 16384,
+  "tokens": 463208,
+  "runs": [
+    {
+      "reps": 7,
+      "median_s": 0.13157938301446848,
+      "mbps_median": 15.200990870887917,
+      "mbps_q1": 15.08893060215771,
+      "mbps_q3": 15.249175783488615,
+      "backend": "guillotine",
+      "tokens_per_s_median": 3520369.1443747357
+    },
+    {
+      "reps": 7,
+      "median_s": 0.05903956899419427,
+      "mbps_median": 33.87790653073172,
+      "mbps_q1": 33.76528037415325,
+      "mbps_q3": 33.887461869401875,
+      "backend": "tiktoken",
+      "tokens_per_s_median": 7845721.232239181
+    }
+  ]
+}

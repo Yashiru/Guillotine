@@ -6,7 +6,8 @@ description = "Guillotine - an ultra-fast byte-pair-encoding tokenizer in Rust"
 
 [lib]
 name = "guillotine"
-crate-type = ["cdylib"]
+# cdylib for the Python extension (maturin); rlib so a native Rust bench (criterion) can link the core.
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 pyo3 = { version = "0.23", features = ["extension-module"] }

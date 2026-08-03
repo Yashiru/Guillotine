@@ -1,0 +1,52 @@
+{
+  "axis": "train",
+  "corpus": "train.txt",
+  "corpus_mb": 8.000246,
+  "reps": 3,
+  "runs": [
+    {
+      "reps": 3,
+      "median_s": 1.093750772997737,
+      "mbps_median": 7.314505459112077,
+      "mbps_q1": 7.259197635016928,
+      "mbps_q3": 7.323759467502217,
+      "backend": "guillotine",
+      "vocab_size": 8192,
+      "peak_rss_mb": 49.41796875,
+      "achieved_vocab": 8192
+    },
+    {
+      "reps": 3,
+      "median_s": 1.7685586510051508,
+      "mbps_median": 4.523596656211036,
+      "mbps_q1": 4.512913048258275,
+      "mbps_q3": 4.540000371385371,
+      "backend": "hf",
+      "vocab_size": 8192,
+      "peak_rss_mb": 661.15234375,
+      "achieved_vocab": 8192
+    },
+    {
+      "reps": 3,
+      "median_s": 1.8891958520107437,
+      "mbps_median": 4.234736166440887,
+      "mbps_q1": 4.223741881244896,
+      "mbps_q3": 4.25655130984003,
+      "backend": "guillotine",
+      "vocab_size": 16384,
+      "peak_rss_mb": 49.56640625,
+      "achieved_vocab": 16384
+    },
+    {
+      "reps": 3,
+      "median_s": 1.7737396399897989,
+      "mbps_median": 4.510383496895864,
+      "mbps_q1": 4.481427978727199,
+      "mbps_q3": 4.525126353626972,
+      "backend": "hf",
+      "vocab_size": 16384,
+      "peak_rss_mb": 660.55859375,
+      "achieved_vocab": 16384
+    }
+  ]
+}

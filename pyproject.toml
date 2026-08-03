@@ -9,6 +9,17 @@ description = "Guillotine - an ultra-fast Rust BPE tokenizer"
 requires-python = ">=3.12"
 classifiers = ["Programming Language :: Rust"]
 
+[project.optional-dependencies]
+# Benchmark harness deps - installed with `uv pip install -e '.[bench]'`.
+bench = [
+    "tiktoken",
+    "tokenizers",
+    "numpy",
+    "regex",
+    "datasets",
+    "matplotlib",
+]
+
 [tool.maturin]
 module-name = "guillotine"
 features = ["pyo3/extension-module"]

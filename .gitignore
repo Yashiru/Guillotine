@@ -1,0 +1,11 @@
+# Rust
+/target
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Benchmark corpora (fetched, not vendored) — results/*.png ARE tracked for the README
+/data/
+*.tok.json
