@@ -21,5 +21,9 @@ bench = [
 ]
 
 [tool.maturin]
-module-name = "guillotine"
+# The extension lives in the guillotine-py workspace crate; the pure-Rust engine
+# is guillotine-core. Python sources (package + type stubs) live under python/.
+manifest-path = "crates/guillotine-py/Cargo.toml"
+module-name = "guillotine._guillotine"
+python-source = "python"
 features = ["pyo3/extension-module"]

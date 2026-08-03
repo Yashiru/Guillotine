@@ -1,0 +1,32 @@
+[package]
+name = "guillotine-core"
+description = "Ultra-fast byte-pair-encoding tokenizer engine (training, encode, decode) in pure Rust"
+keywords = ["bpe", "tokenizer", "nlp", "byte-pair-encoding", "gpt"]
+categories = ["text-processing", "science"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fancy-regex = { workspace = true }
+rustc-hash = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "encode"
+harness = false
+
+[[bench]]
+name = "train"
+harness = false
