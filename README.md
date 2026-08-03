@@ -40,8 +40,9 @@ Two axes, chosen to be honest about each library's remit:
   no training path (it ships a frozen vocabulary), so it sits this one out by
   design. Both learn a byte-level BPE to the same `vocab_size` on the same
   corpus, pinned to **one thread** (`RAYON_NUM_THREADS=1`).
-- **Encode throughput** - Guillotine vs tiktoken, on an **identical vocabulary**
-  and **single-threaded** (`encode` / `encode_ordinary`, not the batch paths).
+- **Encode throughput** - Guillotine vs tiktoken vs HF, **single-threaded**
+  (`encode` / `encode_ordinary`, not the batch paths). Guillotine and tiktoken run
+  on an **identical vocabulary** (parity-gated); HF uses its own byte-level vocab.
 
 ### Methodology
 
@@ -105,18 +106,20 @@ size.
 
 | vocab | Guillotine | tiktoken | HF `tokenizers` |
 |-------:|-----------:|---------:|----------------:|
-|  16384 | 14.3 MB/s | **33.5 MB/s** | 3.3 MB/s |
-|  50257 | 14.3 MB/s | **34.9 MB/s** | 3.3 MB/s |
-| 100256 | 14.2 MB/s | **34.7 MB/s** | 3.2 MB/s |
+|  16384 | 23.9 MB/s | **32.9 MB/s** | 3.5 MB/s |
+|  50257 | 24.2 MB/s | **36.7 MB/s** | 3.7 MB/s |
+| 100256 | 23.0 MB/s | **35.5 MB/s** | 3.3 MB/s |
 
-Two honest takeaways. **tiktoken is ~2.4× faster than Guillotine** on the *same*
-ids: its `byte_pair_merge` amortizes the lowest-rank-pair search, while
-Guillotine's `encode_chunk` still rescans the pair list each step - now that
-training uses a heap, this is **the main remaining optimization** (a priority
-queue over ranks per chunk), and the parity gate means it can be chased without
-changing outputs. **HF is slowest here** because encoding one large string on one
-thread is not its fast path - it is built for parallel `encode_batch`; Guillotine
-beats it ~4× in this single-string, single-thread regime.
+A [rewritten `encode_chunk`](#implementation-notes) closed most of the gap: a
+whole-chunk fast path (a pre-token that already equals a vocab entry emits one id
+with no BPE), a linked-list merge with cached pair ranks (the rank map is touched
+O(len) times per chunk, not O(len²)), reused scratch buffers across chunks, and
+an `FxHashMap` for the hot lookups. That took Guillotine from ~14 to ~24 MB/s -
+**~1.7×** - while staying **byte-for-byte identical** to tiktoken (the parity gate
+runs on every measurement). tiktoken is still ~1.5× ahead, now essentially down to
+its more optimized regex pass. **HF is slowest here** because encoding one large
+string on one thread is not its fast path - it is built for parallel
+`encode_batch`; Guillotine beats it ~7× in this single-string regime.
 
 ### Reproduce
 
@@ -138,8 +141,11 @@ uv run python benchmarks/plot.py
   The best pair each merge is popped from a **lazy-deletion max-heap** (updated
   counts are pushed; stale pops are discarded), which keeps throughput flat as the
   vocabulary grows instead of degrading like the old per-merge linear scan.
-- **Encoding** repeatedly merges the present pair with the lowest rank; batch
-  encoding is parallelized with rayon and releases the GIL.
+- **Encoding** takes a whole-chunk fast path first (a pre-token equal to a vocab
+  entry -> one id, no BPE); otherwise it merges over a linked list with cached
+  pair ranks (only the two neighbours of a merge are re-looked-up), reusing scratch
+  buffers across chunks and an `FxHashMap` for lookups. Batch encoding is
+  parallelized with rayon and releases the GIL.
 - **On-disk format** is a single JSON file (`pattern`, `merges`, `vocab` as hex),
   loadable back into an identical tokenizer.
 

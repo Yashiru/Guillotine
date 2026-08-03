@@ -19,6 +19,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 /// GPT-2 / GPT-4 style pre-tokenization pattern (identical to the Python one).
@@ -79,13 +80,22 @@ fn merge_seq(ids: &[u32], pair: Pair, new_id: u32) -> Vec<u32> {
 }
 
 /// A trained tokenizer: ordered merges (for save), rank lookup (for encode),
-/// and id -> bytes (for decode).
+/// id -> bytes (for decode), and a bytes -> id map for the whole-chunk fast path.
 #[derive(Clone)]
 struct Core {
     merges: Vec<(Pair, u32)>,
-    ranks: HashMap<Pair, u32>,
+    ranks: FxHashMap<Pair, u32>,
     vocab: Vec<Vec<u8>>,
+    /// Inverse of `vocab`: a whole pre-token that already equals a vocab entry
+    /// encodes to that single id without running BPE at all (the common case for
+    /// words after training on a large corpus).
+    token_of: FxHashMap<Vec<u8>, u32>,
     pattern: String,
+}
+
+/// Build the `bytes -> id` map from a finished `vocab`.
+fn build_token_of(vocab: &[Vec<u8>]) -> FxHashMap<Vec<u8>, u32> {
+    vocab.iter().enumerate().map(|(i, b)| (b.clone(), i as u32)).collect()
 }
 
 /// Learn BPE merges on `text` up to `vocab_size` tokens.
@@ -108,7 +118,7 @@ fn train_core(text: &str, vocab_size: usize, mut on_step: impl FnMut(usize)) -> 
 
     let mut vocab: Vec<Vec<u8>> = (0..256u32).map(|b| vec![b as u8]).collect();
     let mut merges: Vec<(Pair, u32)> = Vec::new();
-    let mut ranks: HashMap<Pair, u32> = HashMap::new();
+    let mut ranks: FxHashMap<Pair, u32> = FxHashMap::default();
 
     // Global adjacent-pair counts + an index of which words contain each pair,
     // so a merge only has to rescan the affected words.
@@ -195,39 +205,114 @@ fn train_core(text: &str, vocab_size: usize, mut on_step: impl FnMut(usize)) -> 
         on_step(k + 1);
     }
 
+    let token_of = build_token_of(&vocab);
     Core {
         merges,
         ranks,
         vocab,
+        token_of,
         pattern: PATTERN.to_string(),
     }
 }
 
-/// BPE one chunk: repeatedly merge the present pair with the lowest rank.
-fn encode_chunk(bytes: &[u8], ranks: &HashMap<Pair, u32>) -> Vec<u32> {
-    let mut ids: Vec<u32> = bytes.iter().map(|&b| b as u32).collect();
-    while ids.len() >= 2 {
-        let mut best: Option<(u32, Pair)> = None; // (rank, pair)
-        for w in ids.windows(2) {
-            let pair = (w[0], w[1]);
-            if let Some(&r) = ranks.get(&pair) {
-                if best.map_or(true, |(br, _)| r < br) {
-                    best = Some((r, pair));
-                }
-            }
-        }
-        match best {
-            Some((r, pair)) => ids = merge_seq(&ids, pair, r), // rank == merged token id
-            None => break,
-        }
-    }
-    ids
+/// Reusable scratch for `encode_chunk_into`. Encoding a whole text allocates
+/// these once and refills them per chunk, instead of one allocation per chunk
+/// (pre-tokens are tiny and there are millions of them, so that dominated).
+#[derive(Default)]
+struct Scratch {
+    ids: Vec<u32>,
+    next: Vec<usize>,
+    prev: Vec<usize>,
+    rank: Vec<u32>,
 }
 
-fn encode_text(text: &str, ranks: &HashMap<Pair, u32>) -> Vec<u32> {
+/// BPE one chunk and append its token ids to `out`, using `s` as scratch.
+///
+/// Tokens live in `s.ids`, threaded by a doubly linked list (`prev`/`next`). The
+/// rank of the pair starting at each live token is **cached** in `s.rank`, so the
+/// inner loop scans cached `u32`s instead of hitting the `ranks` map every step.
+/// A merge is an O(1) unlink plus exactly two rank recomputations (the merged
+/// token and its left neighbour), so the map is touched O(len) times total rather
+/// than O(len^2) like a rescan-everything loop.
+///
+/// Each pass merges the leftmost minimum-rank pair; repeating that is equivalent
+/// to merging every occurrence of the min pair at once, so the output is the same
+/// standard BPE result (asserted against the Python reference and tiktoken).
+fn encode_chunk_into(bytes: &[u8], core: &Core, out: &mut Vec<u32>, s: &mut Scratch) {
+    let n = bytes.len();
+    if n == 0 {
+        return;
+    }
+    // Fast path: the whole chunk is already a token (the common case for words),
+    // so emit its id and skip BPE entirely.
+    if let Some(&id) = core.token_of.get(bytes) {
+        out.push(id);
+        return;
+    }
+    if n == 1 {
+        out.push(bytes[0] as u32);
+        return;
+    }
+    let ranks = &core.ranks;
+    let rank_of = |a: u32, b: u32| ranks.get(&(a, b)).copied().unwrap_or(u32::MAX);
+
+    let (ids, next, prev, rank) = (&mut s.ids, &mut s.next, &mut s.prev, &mut s.rank);
+    ids.clear();
+    ids.extend(bytes.iter().map(|&b| b as u32));
+    next.clear();
+    next.extend(1..=n); // next[i] = next live index, or n past the end
+    prev.clear();
+    prev.extend((0..n).map(|i| i.wrapping_sub(1))); // prev[0] == usize::MAX
+    rank.clear();
+    rank.extend((0..n).map(|i| if i + 1 < n { rank_of(ids[i], ids[i + 1]) } else { u32::MAX }));
+
+    loop {
+        // Leftmost live token whose cached pair rank is minimal (no map lookups here).
+        let mut best = usize::MAX;
+        let mut best_rank = u32::MAX;
+        let mut i = 0;
+        while next[i] < n {
+            if rank[i] < best_rank {
+                best_rank = rank[i];
+                best = i;
+            }
+            i = next[i];
+        }
+        if best == usize::MAX {
+            break; // no remaining pair has a learned merge
+        }
+
+        // Merge `best` with its right neighbour: new id is the rank (rank == merged id).
+        let j = next[best];
+        let jn = next[j];
+        ids[best] = best_rank;
+        next[best] = jn;
+        if jn < n {
+            prev[jn] = best;
+        }
+        // Only the merged token's own pair and its left neighbour's pair changed.
+        rank[best] = if jn < n { rank_of(ids[best], ids[jn]) } else { u32::MAX };
+        let p = prev[best];
+        if p != usize::MAX {
+            rank[p] = rank_of(ids[p], ids[best]);
+        }
+    }
+
+    // Emit the surviving tokens in order by walking the linked list.
+    let mut i = 0;
+    while i < n {
+        out.push(ids[i]);
+        i = next[i];
+    }
+}
+
+fn encode_text(text: &str, core: &Core) -> Vec<u32> {
     let mut out = Vec::new();
-    for chunk in pretokenize(text) {
-        out.extend(encode_chunk(chunk.as_bytes(), ranks));
+    let mut scratch = Scratch::default();
+    for m in RE.find_iter(text) {
+        if let Ok(m) = m {
+            encode_chunk_into(m.as_str().as_bytes(), core, &mut out, &mut scratch);
+        }
     }
     out
 }
@@ -273,7 +358,7 @@ fn save_core(core: &Core, path: &str) -> Result<(), Box<dyn std::error::Error>> 
 
 fn load_core(path: &str) -> Result<Core, Box<dyn std::error::Error>> {
     let j: TokJson = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-    let mut ranks = HashMap::new();
+    let mut ranks = FxHashMap::default();
     let mut merges = Vec::with_capacity(j.merges.len());
     for (a, b, idx) in &j.merges {
         ranks.insert((*a, *b), *idx);
@@ -286,10 +371,12 @@ fn load_core(path: &str) -> Result<Core, Box<dyn std::error::Error>> {
             vocab[id] = hex::decode(v)?;
         }
     }
+    let token_of = build_token_of(&vocab);
     Ok(Core {
         merges,
         ranks,
         vocab,
+        token_of,
         pattern: j.pattern,
     })
 }
@@ -336,7 +423,7 @@ impl Tokenizer {
 
     /// Encode a string into a list of token ids.
     fn encode(&self, text: &str) -> Vec<u32> {
-        encode_text(text, &self.core.ranks)
+        encode_text(text, &self.core)
     }
 
     /// Encode many strings in parallel (releases the GIL).
@@ -344,7 +431,7 @@ impl Tokenizer {
         py.allow_threads(|| {
             texts
                 .par_iter()
-                .map(|t| encode_text(t, &self.core.ranks))
+                .map(|t| encode_text(t, &self.core))
                 .collect()
         })
     }
@@ -360,7 +447,7 @@ impl Tokenizer {
                 "encode_u16_bytes requires vocab_size <= 65536",
             ));
         }
-        let ids = py.allow_threads(|| encode_text(text, &self.core.ranks));
+        let ids = py.allow_threads(|| encode_text(text, &self.core));
         PyBytes::new_with(py, ids.len() * 2, |buf| {
             for (i, &id) in ids.iter().enumerate() {
                 buf[2 * i..2 * i + 2].copy_from_slice(&(id as u16).to_le_bytes());
