@@ -3,12 +3,12 @@ requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "bpe-rs"
+name = "guillotine"
 version = "0.1.0"
-description = "Ultra-fast Rust BPE tokenizer, a drop-in accelerator for rustgpt's Python tokenizer"
+description = "Guillotine - an ultra-fast Rust BPE tokenizer"
 requires-python = ">=3.12"
 classifiers = ["Programming Language :: Rust"]
 
 [tool.maturin]
-module-name = "bpe_rs"
+module-name = "guillotine"
 features = ["pyo3/extension-module"]

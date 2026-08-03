@@ -1,9 +1,11 @@
-//! `bpe_rs`, an ultra-fast Rust drop-in for rustgpt's pure-Python BPE tokenizer.
+//! Guillotine - an ultra-fast Rust byte-pair-encoding tokenizer.
 //!
-//! Behaviour mirrors the Python reference (`rustgpt/tokenizer.py`): GPT-2 style
-//! regex pre-tokenization, BPE merges learned *inside* each chunk, and the exact
-//! same JSON on-disk format, so the two are interchangeable and encoding is
-//! identical given the same merges (asserted in `tests/test_tokenizer.py`).
+//! GPT-2 style: the text is split with a regex, then BPE merges are learned
+//! *inside* each chunk (merges never cross a chunk boundary). A trained tokenizer
+//! serializes to a single JSON file (`merges` + `vocab`). Because it works on raw
+//! bytes, a Guillotine-trained vocabulary maps 1:1 onto tiktoken's
+//! `mergeable_ranks`, which is what makes the exact-parity encode benchmark
+//! against tiktoken possible (see `benchmarks/parity.py`).
 //!
 //! Training uses an incremental pair-count index (only the words touched by a
 //! merge are rescanned) and batch encoding is parallelized with rayon.
@@ -368,7 +370,7 @@ impl Tokenizer {
 }
 
 #[pymodule]
-fn bpe_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn guillotine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Tokenizer>()?;
     Ok(())
 }

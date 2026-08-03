@@ -1,11 +1,11 @@
 [package]
-name = "bpe-rs"
+name = "guillotine"
 version = "0.1.0"
 edition = "2021"
-description = "Ultra-fast byte-pair-encoding tokenizer, a Rust drop-in for rustgpt's Python BPE"
+description = "Guillotine - an ultra-fast byte-pair-encoding tokenizer in Rust"
 
 [lib]
-name = "bpe_rs"
+name = "guillotine"
 crate-type = ["cdylib"]
 
 [dependencies]

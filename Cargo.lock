@@ -33,18 +33,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
-name = "bpe-rs"
-version = "0.1.0"
-dependencies = [
- "fancy-regex",
- "hex",
- "pyo3",
- "rayon",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cfg-if"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -90,6 +78,18 @@ dependencies = [
  "bit-set",
  "regex-automata",
  "regex-syntax",
+]
+
+[[package]]
+name = "guillotine"
+version = "0.1.0"
+dependencies = [
+ "fancy-regex",
+ "hex",
+ "pyo3",
+ "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
