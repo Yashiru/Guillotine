@@ -6,6 +6,10 @@
 __pycache__/
 *.pyc
 
-# Benchmark corpora (fetched, not vendored) — results/*.png ARE tracked for the README
+# Compiled extension dropped into the package dir by `maturin develop` (editable install)
+/python/guillotine/*.so
+/python/guillotine/*.pyd
+
+# Benchmark corpora (fetched, not vendored) - results/*.png ARE tracked for the README
 /data/
 *.tok.json

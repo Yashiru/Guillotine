@@ -24,12 +24,31 @@ tok.encode_batch(list_of_strings)              # parallel (rayon, GIL released)
 tok.save("tok.json"); Tokenizer.load("tok.json")
 ```
 
+## Architecture
+
+A Cargo workspace that keeps the engine independent of its bindings:
+
+```
+crates/guillotine-core/   pure-Rust engine (no PyO3): pre_tokenizer, trainer,
+                          model (encode/decode), vocab, serialization, error
+crates/guillotine-py/     thin PyO3 layer: #[pyclass] Tokenizer over the core
+python/guillotine/        Python package (re-exports Tokenizer) + type stubs (.pyi)
+benchmarks/ , tests/      Python benchmark harness + parity gate
+```
+
+`guillotine-core` is a normal, testable, publishable Rust crate (`cargo test`,
+`cargo bench` with criterion); `guillotine-py` only handles the GIL, threading,
+the bulk `u16` path, and error translation. Errors are typed (`thiserror`); the
+pre-tokenizer's regex is per-instance, so a tokenizer loaded with a custom pattern
+encodes with that pattern.
+
 ## Build
 
 ```bash
 uv venv && uv pip install -e '.[bench]'        # bench deps: tiktoken, tokenizers, datasets, …
 uv run maturin develop --release               # compile the Rust extension into the venv
 uv run pytest tests/ -q                         # parity gate
+cargo test --workspace                          # Rust unit/integration tests
 ```
 
 ## Benchmarks

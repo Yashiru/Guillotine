@@ -1,0 +1,17 @@
+[package]
+name = "guillotine-py"
+description = "Python bindings (PyO3) for the Guillotine BPE tokenizer"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "_guillotine"
+crate-type = ["cdylib"]
+
+[dependencies]
+guillotine-core = { workspace = true }
+pyo3 = { workspace = true, features = ["extension-module"] }
