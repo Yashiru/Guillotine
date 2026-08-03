@@ -1,52 +1,96 @@
 {
   "axis": "train",
   "corpus": "train.txt",
-  "corpus_mb": 8.000246,
+  "corpus_mb": 40.000168,
   "reps": 3,
   "runs": [
     {
       "reps": 3,
-      "median_s": 1.093750772997737,
-      "mbps_median": 7.314505459112077,
-      "mbps_q1": 7.259197635016928,
-      "mbps_q3": 7.323759467502217,
-      "backend": "guillotine",
-      "vocab_size": 8192,
-      "peak_rss_mb": 49.41796875,
-      "achieved_vocab": 8192
-    },
-    {
-      "reps": 3,
-      "median_s": 1.7685586510051508,
-      "mbps_median": 4.523596656211036,
-      "mbps_q1": 4.512913048258275,
-      "mbps_q3": 4.540000371385371,
-      "backend": "hf",
-      "vocab_size": 8192,
-      "peak_rss_mb": 661.15234375,
-      "achieved_vocab": 8192
-    },
-    {
-      "reps": 3,
-      "median_s": 1.8891958520107437,
-      "mbps_median": 4.234736166440887,
-      "mbps_q1": 4.223741881244896,
-      "mbps_q3": 4.25655130984003,
+      "median_s": 6.131133299000794,
+      "mbps_median": 6.524106726976386,
+      "mbps_q1": 6.493540924106863,
+      "mbps_q3": 6.537382247544769,
       "backend": "guillotine",
       "vocab_size": 16384,
-      "peak_rss_mb": 49.56640625,
+      "peak_rss_mb": 168.21484375,
       "achieved_vocab": 16384
     },
     {
       "reps": 3,
-      "median_s": 1.7737396399897989,
-      "mbps_median": 4.510383496895864,
-      "mbps_q1": 4.481427978727199,
-      "mbps_q3": 4.525126353626972,
+      "median_s": 8.684366891015088,
+      "mbps_median": 4.605997017627673,
+      "mbps_q1": 4.556098251842102,
+      "mbps_q3": 4.609728427009037,
       "backend": "hf",
       "vocab_size": 16384,
-      "peak_rss_mb": 660.55859375,
+      "peak_rss_mb": 3277.42578125,
       "achieved_vocab": 16384
+    },
+    {
+      "reps": 3,
+      "median_s": 6.590190970018739,
+      "mbps_median": 6.069652333593341,
+      "mbps_q1": 6.002750271067374,
+      "mbps_q3": 6.149968015706613,
+      "backend": "guillotine",
+      "vocab_size": 32768,
+      "peak_rss_mb": 168.0234375,
+      "achieved_vocab": 32768
+    },
+    {
+      "reps": 3,
+      "median_s": 8.817843700002413,
+      "mbps_median": 4.536275461538183,
+      "mbps_q1": 4.498997097250925,
+      "mbps_q3": 4.546359781983478,
+      "backend": "hf",
+      "vocab_size": 32768,
+      "peak_rss_mb": 3277.2421875,
+      "achieved_vocab": 32768
+    },
+    {
+      "reps": 3,
+      "median_s": 6.553323695989093,
+      "mbps_median": 6.103798599858843,
+      "mbps_q1": 6.056141275080569,
+      "mbps_q3": 6.1082889733267205,
+      "backend": "guillotine",
+      "vocab_size": 50257,
+      "peak_rss_mb": 168.19921875,
+      "achieved_vocab": 50257
+    },
+    {
+      "reps": 3,
+      "median_s": 8.942263406002894,
+      "mbps_median": 4.473159219750572,
+      "mbps_q1": 4.4370048236940605,
+      "mbps_q3": 4.496217235813196,
+      "backend": "hf",
+      "vocab_size": 50257,
+      "peak_rss_mb": 3277.20703125,
+      "achieved_vocab": 50257
+    },
+    {
+      "reps": 3,
+      "median_s": 6.563127194996923,
+      "mbps_median": 6.094681210885591,
+      "mbps_q1": 6.072869818107173,
+      "mbps_q3": 6.104237152576038,
+      "backend": "guillotine",
+      "vocab_size": 100256,
+      "peak_rss_mb": 168.17578125,
+      "achieved_vocab": 100256
+    },
+    {
+      "reps": 3,
+      "median_s": 9.07459639501758,
+      "mbps_median": 4.407928050878621,
+      "mbps_q1": 4.404460199839755,
+      "mbps_q3": 4.4224076434862205,
+      "backend": "hf",
+      "vocab_size": 100256,
+      "peak_rss_mb": 3277.10546875,
+      "achieved_vocab": 100256
     }
   ]
 }

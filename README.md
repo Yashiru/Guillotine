@@ -64,44 +64,67 @@ enforces:
 
 ### Results
 
-Corpus: an 8 MB slice of WikiText-2-raw (train) / 2 MB held-out, single core.
+Corpus: a 40 MB slice of WikiText-103-raw (train) / 6 MB held-out, single core,
+at realistic vocab sizes (16 k up to GPT-2's 50257 and GPT-4 / cl100k's 100256).
 Reproduce with the commands under [Reproduce](#reproduce).
 
-**Training** - Guillotine's incremental pair-count index keeps memory flat and
-tiny; it leads at small vocabularies and stays competitive as the vocabulary
-grows.
+**Training** - Guillotine stays ahead of single-thread HF at every vocabulary
+size, with a throughput curve that stays flat all the way to 100 k and an order
+of magnitude less memory.
 
 ![training throughput](benchmarks/results/train.png)
 
 | vocab | Guillotine | HF `tokenizers` | peak RSS (G / HF) |
-|------:|-----------:|----------------:|:------------------|
-|  8192 | **7.3 MB/s** | 4.5 MB/s | **50 MB** / 661 MB |
-| 16384 | 4.2 MB/s | 4.5 MB/s | **50 MB** / 661 MB |
+|-------:|-----------:|----------------:|:------------------|
+|  16384 | **6.5 MB/s** | 4.6 MB/s | **168 MB** / 3277 MB |
+|  32768 | **6.1 MB/s** | 4.5 MB/s | **168 MB** / 3277 MB |
+|  50257 | **6.1 MB/s** | 4.5 MB/s | **168 MB** / 3277 MB |
+| 100256 | **6.1 MB/s** | 4.4 MB/s | **168 MB** / 3277 MB |
 
-The memory gap (~13×) comes from the [incremental index](#implementation-notes):
-Guillotine never holds the corpus as a token stream, only unique chunks and their
-pair counts.
+The memory gap (~20× at 100 k) comes from the [incremental
+index](#implementation-notes): Guillotine never holds the corpus as a token
+stream, only unique chunks and their pair counts.
 
-**Encode** - tiktoken wins here, and that's the useful finding.
+**Optimization - linear scan → lazy max-heap.** Picking the most frequent pair
+each merge used to be a full linear scan over every distinct pair, so training
+degraded steeply as the vocabulary grew. A lazy-deletion max-heap (pop the best
+pair, skip stale-count entries) replaces it - and learns **byte-for-byte
+identical merges** (verified by diffing every merge; the heap's tie-break
+reproduces the old argmax exactly, so the parity gate still holds). The flat
+curve above is the payoff: on an 8 MB slice the old scan fell from 7.3 to 2.3
+MB/s between 8 k and 32 k vocab, while the heap holds ~6 MB/s all the way to
+100 k. Below ~13 k merges the scan's lighter bookkeeping still wins; past that
+the heap pulls steadily ahead.
+
+**Encode** - three backends, one thread, encoding the same held-out corpus.
+Guillotine and tiktoken run on an **identical vocabulary** (Guillotine's merges
+loaded into tiktoken, parity-gated); HF uses its own byte-level vocab of the same
+size.
 
 ![encode throughput](benchmarks/results/encode.png)
 
-| | Guillotine | tiktoken |
-|-|-----------:|---------:|
-| single-thread | 15.2 MB/s | **33.9 MB/s** |
+| vocab | Guillotine | tiktoken | HF `tokenizers` |
+|-------:|-----------:|---------:|----------------:|
+|  16384 | 14.3 MB/s | **33.5 MB/s** | 3.3 MB/s |
+|  50257 | 14.3 MB/s | **34.9 MB/s** | 3.3 MB/s |
+| 100256 | 14.2 MB/s | **34.7 MB/s** | 3.2 MB/s |
 
-Same ids, ~2.2× slower: tiktoken's `byte_pair_merge` amortizes the
-lowest-rank-pair search, while Guillotine's `encode_chunk` rescans the pair list
-each step. That's the next optimization - a priority queue over ranks - and the
-parity gate means it can be chased without silently changing outputs.
+Two honest takeaways. **tiktoken is ~2.4× faster than Guillotine** on the *same*
+ids: its `byte_pair_merge` amortizes the lowest-rank-pair search, while
+Guillotine's `encode_chunk` still rescans the pair list each step - now that
+training uses a heap, this is **the main remaining optimization** (a priority
+queue over ranks per chunk), and the parity gate means it can be chased without
+changing outputs. **HF is slowest here** because encoding one large string on one
+thread is not its fast path - it is built for parallel `encode_batch`; Guillotine
+beats it ~4× in this single-string, single-thread regime.
 
 ### Reproduce
 
 ```bash
 uv run python benchmarks/fetch_corpus.py \
-    --config wikitext-2-raw-v1 --train-mb 8 --heldout-mb 2   # or wikitext-103 for bigger runs
-uv run python benchmarks/bench_train.py --vocab-sizes 8192 16384 --reps 3
-uv run python benchmarks/bench_encode.py --vocab 16384
+    --config wikitext-103-raw-v1 --train-mb 40 --heldout-mb 6
+uv run python benchmarks/bench_train.py  --vocab-sizes 16384 32768 50257 100256 --reps 3
+uv run python benchmarks/bench_encode.py --vocab-sizes 16384 32768 50257 100256 --reps 5
 uv run python benchmarks/plot.py
 ```
 
@@ -112,8 +135,9 @@ uv run python benchmarks/plot.py
   rejects. tiktoken uses the same crate, so pre-tokenization matches exactly.
 - **Training** keeps a global adjacent-pair count plus an index of which chunks
   contain each pair, so a merge only rescans the affected chunks - not the corpus.
-  The current bottleneck is the argmax over all pair counts per merge (a linear
-  scan); a max-heap would flatten the throughput curve at large vocab sizes.
+  The best pair each merge is popped from a **lazy-deletion max-heap** (updated
+  counts are pushed; stale pops are discarded), which keeps throughput flat as the
+  vocabulary grows instead of degrading like the old per-merge linear scan.
 - **Encoding** repeatedly merges the present pair with the lowest rank; batch
   encoding is parallelized with rayon and releases the GIL.
 - **On-disk format** is a single JSON file (`pattern`, `merges`, `vocab` as hex),

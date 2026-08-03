@@ -56,13 +56,10 @@ def main() -> None:
     encode_path = RESULTS_DIR / "encode.json"
     if encode_path.exists():
         data = json.loads(encode_path.read_text())
-        for r in data["runs"]:
-            r["_x"] = "encode"
-        fig, ax = plt.subplots(figsize=(5, 4.5))
-        _bars(ax, [{**r, "grp": "encode"} for r in data["runs"]], "grp",
-              f"Encode throughput ({data['corpus_mb']:.0f} MB held-out, "
-              f"vocab={data['vocab_size']}, identical merges)")
-        ax.set_xlabel("")
+        fig, ax = plt.subplots(figsize=(7.5, 4.5))
+        _bars(ax, data["runs"], "vocab_size",
+              f"Encode throughput ({data['corpus_mb']:.0f} MB held-out, single-thread)")
+        ax.set_xlabel("vocab_size  (Guillotine and tiktoken share merges; HF uses its own vocab)")
         fig.tight_layout()
         fig.savefig(RESULTS_DIR / "encode.png", dpi=130)
         print(f"wrote {RESULTS_DIR / 'encode.png'}")

@@ -10,7 +10,8 @@
 //! Training uses an incremental pair-count index (only the words touched by a
 //! merge are rescanned) and batch encoding is parallelized with rayon.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -27,6 +28,31 @@ const PATTERN: &str =
 static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(PATTERN).expect("valid pattern"));
 
 type Pair = (u32, u32);
+
+/// A max-heap entry for training: ordered by `count`, and on ties by the
+/// *smallest* `pair` - so `pop` reproduces the old linear argmax exactly
+/// (most frequent pair, ties broken by the smaller pair) and merges are
+/// bit-for-bit identical. Entries are never removed; a popped entry is ignored
+/// when its `count` no longer matches `counts` (lazy deletion).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct HeapEntry {
+    count: i64,
+    pair: Pair,
+}
+
+impl Ord for HeapEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.count
+            .cmp(&other.count)
+            .then_with(|| other.pair.cmp(&self.pair)) // reversed: smaller pair wins ties
+    }
+}
+
+impl PartialOrd for HeapEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 /// Split text into chunks exactly as the regex `findall` would.
 fn pretokenize(text: &str) -> Vec<&str> {
@@ -96,23 +122,29 @@ fn train_core(text: &str, vocab_size: usize, mut on_step: impl FnMut(usize)) -> 
         }
     }
 
+    // Lazy max-heap over pair counts: pop the best pair in O(log n) rather than
+    // scanning every distinct pair each merge. Whenever a count changes below we
+    // push the new value; outdated entries are discarded at pop time.
+    let mut heap: BinaryHeap<HeapEntry> = counts
+        .iter()
+        .map(|(&pair, &count)| HeapEntry { count, pair })
+        .collect();
+
     let num_merges = vocab_size.saturating_sub(256);
     for k in 0..num_merges {
-        if counts.is_empty() {
-            break;
-        }
-        // Most frequent pair; ties broken by the smallest pair (deterministic).
-        let mut best_pair = (0u32, 0u32);
-        let mut best_count = i64::MIN;
-        for (&pair, &c) in counts.iter() {
-            if c > best_count || (c == best_count && pair < best_pair) {
-                best_count = c;
-                best_pair = pair;
+        // Most frequent pair (ties -> smallest pair), skipping stale heap entries
+        // whose count no longer matches `counts`.
+        let best_pair = loop {
+            match heap.pop() {
+                None => break None,
+                Some(e) if counts.get(&e.pair) == Some(&e.count) => break Some(e.pair),
+                Some(_) => continue,
             }
-        }
-        if best_count <= 0 {
-            break;
-        }
+        };
+        let best_pair = match best_pair {
+            Some(p) => p,
+            None => break, // no positive-count pair left
+        };
 
         let new_id = (256 + k) as u32;
         merges.push((best_pair, new_id));
@@ -133,8 +165,11 @@ fn train_core(text: &str, vocab_size: usize, mut on_step: impl FnMut(usize)) -> 
                 let pair = (p[0], p[1]);
                 if let Some(c) = counts.get_mut(&pair) {
                     *c -= f;
-                    if *c <= 0 {
+                    let nc = *c;
+                    if nc <= 0 {
                         counts.remove(&pair);
+                    } else {
+                        heap.push(HeapEntry { count: nc, pair }); // pair got rarer
                     }
                 }
                 if let Some(s) = where_.get_mut(&pair) {
@@ -149,7 +184,9 @@ fn train_core(text: &str, vocab_size: usize, mut on_step: impl FnMut(usize)) -> 
             // ...and add the new ones.
             for p in words[i].windows(2) {
                 let pair = (p[0], p[1]);
-                *counts.entry(pair).or_insert(0) += f;
+                let e = counts.entry(pair).or_insert(0);
+                *e += f;
+                heap.push(HeapEntry { count: *e, pair });
                 where_.entry(pair).or_default().insert(i);
             }
         }
