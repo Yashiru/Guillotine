@@ -1,4 +1,7 @@
-# 🔪 Guillotine
+<div align="center">
+  <img src="assets/logo.png" alt="Guillotine logo" width="200">
+  <h1>🔪 Guillotine</h1>
+</div>
 
 An ultra-fast **byte-pair-encoding tokenizer** written from scratch in Rust, with
 Python bindings via [PyO3](https://pyo3.rs) - and a rigorous benchmark harness
